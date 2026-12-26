@@ -1,87 +1,25 @@
 package main
 
 import (
-	"context"
-	"errors"
-	"strings"
 	"testing"
 
-	clix "github.com/gloo-foo/cli"
-	"github.com/spf13/afero"
-	urf "github.com/urfave/cli/v3"
+	"github.com/gloo-foo/cli/clitest"
 )
 
-// parse runs args through a bare command carrying the wrapper's flags and
-// returns the parsed accessor.
-func parse(t *testing.T, args ...string) *urf.Command {
-	t.Helper()
-	var got *urf.Command
-	app := &urf.Command{
-		Name:   name,
-		Flags:  flags(),
-		Action: func(_ context.Context, c *urf.Command) error { got = c; return nil },
-	}
-	if err := app.Run(context.Background(), args); err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return got
+func TestProgram(t *testing.T) {
+	const stdin = "b\na\n"
+	clitest.Check(t, program(), nil, []clitest.Case{
+		{Args: []string{"tr", "a-z", "A-Z"}, Stdin: stdin, Stdout: "B\nA\n"},
+		{Args: []string{"-C", "/", "pwd"}, Stdin: stdin, Stdout: "/\n"},
+		{
+			Args: []string{"-e", "A=1,2", "-e", "B=3", "sh", "-c", "echo \"$A $B\""}, Stdin: stdin, Stdout: "1,2 3\n",
+		},
+		{Args: []string{"-s", "echo", "a", "|", "tr", "a", "b"}, Stdin: stdin, Stdout: "b\n"},
+		{Args: []string{"--shell", "sh", "exit", "3"}, Stdin: stdin, Stderr: "exit status 3", Status: 1},
+		{Args: []string{"--ignore-errors", "sh", "-c", "exit 3"}, Stdin: stdin},
+		{Args: []string{"-q", "sh", "-c", "echo x >&2; echo y"}, Stdin: stdin, Stdout: "y\n"},
+		{Stdin: stdin, Stderr: "missing operand", Status: 1},
+	})
 }
 
-func invocation(t *testing.T, args ...string) clix.Invocation {
-	return clix.Invocation{Args: parse(t, args...), Stdin: strings.NewReader(""), Fs: afero.NewMemMapFs()}
-}
-
-func TestOptions(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-		want int
-	}{
-		{"none", []string{name}, 0},
-		{"dir", []string{name, "-C", "/tmp"}, 1},
-		{"shell-flag", []string{name, "--shell", "sh"}, 1},
-		{"env", []string{name, "-e", "A=1", "-e", "B=2"}, 2},
-		{"use-shell", []string{name, "-s"}, 1},
-		{"ignore-errors", []string{name, "--ignore-errors"}, 1},
-		{"quiet", []string{name, "-q"}, 1},
-		{"every", []string{name, "-C", "/tmp", "--shell", "sh", "-e", "A=1", "-s", "--ignore-errors", "-q"}, 6},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := len(options(parse(t, tc.args...))); got != tc.want {
-				t.Fatalf("options len=%d, want %d", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestBuild_NoCommandIsUsageError(t *testing.T) {
-	src, filter, err := build(invocation(t, name))
-	if !errors.Is(err, ErrNoCommand) {
-		t.Fatalf("err=%v, want ErrNoCommand", err)
-	}
-	if src != nil || filter != nil {
-		t.Fatalf("src=%v filter=%v, want both nil on error", src, filter)
-	}
-	if err.Error() != string(ErrNoCommand) {
-		t.Fatalf("message=%q, want %q", err.Error(), string(ErrNoCommand))
-	}
-}
-
-func TestBuild_PassesOperandsToExec(t *testing.T) {
-	src, filter, err := build(invocation(t, name, "echo", "hi"))
-	if err != nil || src == nil || filter == nil {
-		t.Fatalf("build: src=%v filter=%v err=%v", src, filter, err)
-	}
-}
-
-func Test_main(t *testing.T) {
-	orig := runMain
-	t.Cleanup(func() { runMain = orig })
-	var gotName clix.Name
-	runMain = func(s clix.Spec, _ clix.Version) { gotName = s.Name }
-	main()
-	if gotName != name {
-		t.Fatalf("main used spec %q, want %s", gotName, name)
-	}
-}
+func TestMain_Version(t *testing.T) { clitest.CheckMain(t, main) }
